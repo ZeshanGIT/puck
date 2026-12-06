@@ -89,7 +89,7 @@ export const sendTarget = internalActionGeneric({
         body: JSON.stringify(fcmBody({ pushToken: entry.pushToken, questionId: current.questionId,
           question: current.question, botName: current.botName, priority: current.priority,
           fullScreen: entry.fullScreenAllowed, ttlSeconds: Math.max(0, Math.floor((args.deadline - Date.now()) / 1000)),
-          timerCompletion: current.timerCompletion, ...pushAlertExtras(current) })), signal: AbortSignal.timeout(15_000),
+          timerCompletion: current.timerCompletion, timerInvitation: current.timerInvitation, ...pushAlertExtras(current) })), signal: AbortSignal.timeout(15_000),
       });
       if (response.ok) return null;
       status = response.status;
@@ -262,7 +262,7 @@ export const sendTimer = internalActionGeneric({
         token,
         data: {
           kind: "timer", id: timer.id, status: timer.status, questionId: timer.questionId,
-          botId: state.publicBotId, label: timer.label, botName: timer.botName, timerMessage: timer.message?.slice(0, 300) ?? "", endsAt: String(timer.endsAt),
+          botId: state.publicBotId, label: timer.label, botName: timer.botName, timerMessage: timer.message?.slice(0, 300) ?? "", endsAt: String(timer.endsAt), durationMs: String(timer.durationMs),
         },
         android: { priority: "HIGH", ttl: `${ttl}s` },
       },

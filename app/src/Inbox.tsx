@@ -1,8 +1,8 @@
-import { overlayAlertReady } from "puck-full-screen";
+import { leaveIfLocked, overlayAlertReady } from "puck-full-screen";
 import { clientApi } from "@puck/client";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { Component, type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AppState, StyleSheet, View } from "react-native";
+import { Alert, AppState, StyleSheet, View } from "react-native";
 import type { PendingAlert } from "./ChoiceScreen";
 import { mutedBotIds, nextMuteExpiry, takeoverAlerts } from "./botsModel";
 import { readClientId } from "./clientStore";
@@ -26,6 +26,8 @@ import { useTheme } from "./ui/theme";
 import { fontFamily } from "./ui/tokens";
 import type { NeedItem } from "./homeModel";
 import { AlertHost, useAlertDeck } from "./screens/AlertHost";
+import { TimerScreen } from "./screens/TimerScreen";
+import { cancelTimerNotifications } from "./timerNotification";
 import { ConnectedH1Home } from "./screens/H1Home";
 import { ConnectedArchive } from "./screens/Archive";
 import { ConnectedBotsHost } from "./screens/BotsHost";
@@ -102,7 +104,20 @@ function InboxBody({
   // The alert a notification opened. `alertLaunchMachine` applies it on every render (so a launch is
   // visible on the first frame) and releases it once the alert has shown and left, was kept off the
   // deck, or never arrived, so normal routing comes back instead of waiting on it for the whole run.
-  const rawOpenedId = useOpenedQuestionId();
+  const [timerQuestionId, setTimerQuestionId] = useState<string | null>(null);
+  const [previousTimerStart, setPreviousTimerStart] = useState(() => Date.now() - 10_000);
+  const runningTimers = useQuery(clientApi.timers.running, clientId ? { clientId } : "skip");
+  const cancelTimer = useMutation(clientApi.timers.cancel);
+  const rawOpenedId = useOpenedQuestionId(setTimerQuestionId);
+  const autoTimer = runningTimers?.reduce<typeof runningTimers[number] | undefined>((latest, timer) =>
+    timer.startedBy === clientId && timer.startedAt > (latest?.startedAt ?? previousTimerStart) ? timer : latest,
+  undefined);
+  const selectedTimer = runningTimers?.find((timer) => timer.questionId === timerQuestionId) ?? autoTimer;
+  const closeTimer = useCallback(() => {
+    setTimerQuestionId(null);
+    setPreviousTimerStart((previous) => Math.max(previous, selectedTimer?.startedAt ?? 0, Date.now()));
+    leaveIfLocked();
+  }, [selectedTimer?.startedAt]);
   const [launch, dispatchLaunch] = useReducer(alertLaunchTransition, initialAlertLaunch);
   const launchNow = alertLaunchTransition(launch, { type: "opened", id: rawOpenedId });
   const openedId = launchIdOf(launchNow);
@@ -316,6 +331,16 @@ function InboxBody({
   // With a client id, wait for the bot list too: until it is here a muted bot's alert cannot be told apart.
   // A blank in the screen background, no words: the opening screen is on top of it.
   if (pending === undefined || (clientId && bots === undefined)) return <Blank />;
+  if (selectedTimer && clientId && !(launchOnDeck && launchInLive)) {
+    return <TimerScreen timer={selectedTimer} onClose={closeTimer} onCancel={() => {
+      void cancelTimer({ clientId, id: selectedTimer.id }).then((result) => {
+        if (result.status === "canceled") {
+          void cancelTimerNotifications(selectedTimer.questionId, selectedTimer.endsAt).catch(() => {});
+        }
+        closeTimer();
+      }).catch(() => Alert.alert("Couldn’t cancel timer", "Try again when Puck is online."));
+    }} />;
+  }
   if (stacking || wantsStack) {
     return (
       <View style={styles.stack}>
@@ -393,6 +418,7 @@ function InboxBody({
             onBots={openBots}
             onSettings={openSettings}
             onOpenPairing={openPairing}
+            onOpenTimer={(timer) => setTimerQuestionId(timer.questionId)}
             footer={
               <View style={styles.footer}>
                 {__DEV__ && onDevReplayOnboarding ? (

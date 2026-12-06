@@ -88,13 +88,16 @@ export default defineSchema({
     label: v.string(),
     message: v.optional(v.string()),
     durationMs: v.number(),
-    startedAt: v.number(),
-    endsAt: v.number(),
-    status: v.union(v.literal("running"), v.literal("done"), v.literal("canceled")),
+    startedAt: v.optional(v.number()),
+    endsAt: v.optional(v.number()),
+    invitationId: v.optional(v.string()),
+    startedBy: v.optional(v.string()),
+    status: v.union(v.literal("pending"), v.literal("running"), v.literal("done"), v.literal("canceled")),
   })
     .index("by_bot", ["botId"])
     .index("by_owner_status", ["owner", "status"])
-    .index("by_question", ["questionId"]),
+    .index("by_question", ["questionId"])
+    .index("by_invitation", ["invitationId"]),
 
   bots: defineTable({
     id: v.string(),

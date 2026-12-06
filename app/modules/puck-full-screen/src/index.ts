@@ -2,6 +2,7 @@ import { requireNativeModule } from "expo";
 
 type FullScreenNative = {
   canUse: () => boolean;
+  trackTimerNotification?: (tag: string, endsAt: number, durationMs: number) => void;
   leaveIfLocked?: () => boolean;
   goBack?: () => boolean;
   hasDndAccess?: () => boolean;
@@ -61,6 +62,11 @@ function nativeModule(): FullScreenNative | null {
   } catch {
     return null;
   }
+}
+
+/** Update the ongoing notification while Android keeps Puck's process alive. */
+export function trackTimerNotification(tag: string, endsAt: number, durationMs: number): void {
+  nativeModule()?.trackTimerNotification?.(tag, endsAt, durationMs);
 }
 
 /** True when Android will allow full-screen alert presentation over the lock screen. */

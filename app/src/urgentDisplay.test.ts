@@ -86,6 +86,7 @@ mock.module("@notifee/react-native", () => ({
 }));
 mock.module("./cardAnswerBackend", () => ({ fetchCardChoices: async () => null }));
 mock.module("puck-full-screen", () => ({
+  trackTimerNotification: () => {},
   setOverlayChoices: () => true,
   showLiveFloat: () => true,
   hideLiveFloat: () => {},

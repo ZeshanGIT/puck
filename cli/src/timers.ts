@@ -12,12 +12,12 @@ export function parseTimerDuration(text: string): number {
 }
 
 type Options = { bot?: string; json?: boolean };
-type Timer = { id: string; label: string; status: "running" | "done" | "canceled" };
+type Timer = { id: string; label: string; status: "pending" | "running" | "done" | "canceled" };
 
 function readTimer(value: unknown): Timer {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" ||
       !("label" in value) || typeof value.label !== "string" || !("status" in value) ||
-      (value.status !== "running" && value.status !== "done" && value.status !== "canceled")) {
+      (value.status !== "pending" && value.status !== "running" && value.status !== "done" && value.status !== "canceled")) {
     throw new CliError("server did not return a timer");
   }
   return value as Timer;
@@ -34,15 +34,6 @@ async function timerClient(options: Options, runtime: Runtime) {
     botRequest(config.siteUrl, path, method, botId, secret, body);
 }
 
-async function wait(timer: Timer, poll: () => Promise<Timer>, runtime: Runtime) {
-  const sleep = runtime.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  while (timer.status === "running") {
-    await sleep(2_000);
-    timer = await poll();
-  }
-  return timer;
-}
-
 export function addTimerCommands(program: Command, runtime: Runtime) {
   const group = program.command("timer").description("manage phone timers; bots receive completion and cancellation by webhook");
   const command = (name: string, description: string) => group.command(name).description(description)
@@ -50,22 +41,15 @@ export function addTimerCommands(program: Command, runtime: Runtime) {
     .option("--json", "print the timer as JSON");
   const print = (timer: Timer, options: Options, text: string) =>
     runtime.stdout(`${options.json ? JSON.stringify(timer) : text}\n`);
-  const report = (timer: Timer, options: Options) => {
-    print(timer, options, `${timer.id} ${timer.status}`);
-    if (timer.status === "canceled") throw new CliError("timer canceled");
-  };
-
-  command("start <duration>", "start a timer (20m, 90s or 1h30m)")
+  command("start <duration>", "ask the phone to start a timer (20m, 90s or 1h30m)")
     .addHelpText("after", "\nThe bot webhook receives timer_finished or timer_canceled with timerId, label, message, startedAt, endsAt, status, and canceledBy when known.")
     .requiredOption("--label <text>", "timer label")
     .option("--message <text>", "show a message when the timer ends")
-    .option("--wait", "manual poll (exit 0 done, 1 canceled); bots should use the webhook")
-    .action(async (duration: string, options: Options & { label: string; message?: string; wait?: boolean }) => {
+    .action(async (duration: string, options: Options & { label: string; message?: string }) => {
       const durationMs = parseTimerDuration(duration);
       const request = await timerClient(options, runtime);
       const timer = readTimer(await request("/timers", "POST", { durationMs, label: options.label, message: options.message }));
       print(timer, options, timer.id);
-      if (options.wait) report(await wait(timer, async () => readTimer(await request(timerPath(timer.id), "GET")), runtime), options);
     });
 
   command("list", "list this bot’s recent timers").action(async (options: Options) => {
@@ -77,17 +61,11 @@ export function addTimerCommands(program: Command, runtime: Runtime) {
     else for (const timer of timers) runtime.stdout(`${timer.id}\t${timer.status}\t${timer.label}\n`);
   });
 
-  command("cancel <id>", "cancel a running timer").action(async (id: string, options: Options) => {
+  command("cancel <id>", "cancel a timer invitation or a running timer").action(async (id: string, options: Options) => {
     const path = timerPath(id);
     const request = await timerClient(options, runtime);
     const timer = readTimer(await request(`${path}/cancel`, "POST"));
     print(timer, options, `${timer.id} ${timer.status}`);
   });
 
-  command("wait <id>", "manual poll (exit 0 done, 1 canceled); bots should use the webhook").action(async (id: string, options: Options) => {
-    const path = timerPath(id);
-    const request = await timerClient(options, runtime);
-    const poll = async () => readTimer(await request(path, "GET"));
-    report(await wait(await poll(), poll, runtime), options);
-  });
 }

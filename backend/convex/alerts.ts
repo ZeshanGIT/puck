@@ -1,3 +1,4 @@
+import { cancelRunning, timerForInvitation } from "./timers";
 import {
   cancelStep,
   decideAlert,
@@ -387,7 +388,9 @@ export const cancel = internalMutationGeneric({
     if (!alert || alert.botId !== args.botDocId) throw new Error("alert not found");
     const step = cancelStep(alert.status);
     if (step === "rejected") throw new Error("alert is already answered");
-    if (step === "cancelled") {
+    const timer = await timerForInvitation(ctx, alert.questionId);
+    if (timer?.status === "pending") await cancelRunning(ctx, timer, "cli");
+    else if (step === "cancelled") {
       await ctx.db.patch(alert._id, { status: "cancelled", updatedAt: Date.now() });
     }
     return { questionId: alert.questionId, status: "cancelled" as const };
@@ -498,6 +501,7 @@ export const loadForPush = internalQueryGeneric({
       question: v.string(),
       botName: v.string(),
       timerCompletion: v.optional(v.boolean()),
+      timerInvitation: v.optional(v.boolean()),
       pushGeneration: v.number(),
       pushExpiresAt: v.number(),
       /** The bot's public id, for the phone's per-bot overrides. */
@@ -550,6 +554,7 @@ export const loadForPush = internalQueryGeneric({
       question: alert.question,
       botName: bot.name,
       ...(timer ? { timerCompletion: true } : {}),
+      ...(!timer && await timerForInvitation(ctx, alert.questionId) ? { timerInvitation: true } : {}),
       pushGeneration: alert.updatedAt,
       pushExpiresAt: Math.min(alert.expiresAt ?? Infinity, Date.now() + 5 * 60_000),
       botId: bot.id,

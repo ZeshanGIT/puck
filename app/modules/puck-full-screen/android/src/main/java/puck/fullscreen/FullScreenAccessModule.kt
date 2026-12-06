@@ -15,6 +15,8 @@ import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.Window
@@ -41,6 +43,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
  * - requestUnlock: asks the system to dismiss the keyguard (fingerprint or PIN where set).
  */
 class FullScreenAccessModule : Module() {
+  private val timerHandler = Handler(Looper.getMainLooper())
+  private val timerUpdates = mutableMapOf<String, Runnable>()
   override fun definition() = ModuleDefinition {
     Name("PuckFullScreenAccess")
 
@@ -52,6 +56,39 @@ class FullScreenAccessModule : Module() {
           "onOverlayAction",
           mapOf("questionId" to questionId, "action" to action, "text" to text, "nonce" to nonce.toDouble(), "optionIds" to optionIds),
         )
+      }
+    }
+
+    Function("trackTimerNotification") { tag: String, endsAt: Double, durationMs: Double ->
+      val context = appContext.reactContext?.applicationContext ?: return@Function
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      timerHandler.post {
+        timerUpdates.remove(tag)?.let { timerHandler.removeCallbacks(it) }
+        val update = object : Runnable {
+          override fun run() {
+            val active = manager.activeNotifications.firstOrNull { it.tag == tag }
+            val remaining = endsAt.toLong() - System.currentTimeMillis()
+            if (active == null || remaining <= 0) {
+              timerUpdates.remove(tag)
+              return
+            }
+            val progress = kotlin.math.ceil(remaining * 100 / durationMs).toInt().coerceIn(0, 100)
+            val notification = Notification.Builder.recoverBuilder(context, active.notification)
+              .setOnlyAlertOnce(true)
+              .setTimeoutAfter(remaining)
+              .setProgress(100, progress, false)
+              .build()
+            // Never repost a canceled or expired countdown.
+            if (manager.activeNotifications.none { it.key == active.key }) {
+              timerUpdates.remove(tag)
+              return
+            }
+            manager.notify(tag, active.id, notification)
+            timerHandler.postDelayed(this, (durationMs / 100).toLong().coerceAtLeast(1_000))
+          }
+        }
+        timerUpdates[tag] = update
+        timerHandler.postDelayed(update, 1_000)
       }
     }
 

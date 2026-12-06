@@ -296,6 +296,7 @@ function ConnectedAlertHost({
   const remainingRef = useRef(remaining);
   remainingRef.current = remaining;
   const exited = useRef(false);
+  const startsTimer = useRef(false);
   const launchedRef = useRef(launchedByAlert);
   launchedRef.current = launchedByAlert;
   /**
@@ -315,7 +316,7 @@ function ConnectedAlertHost({
   answeredRef.current = answered;
   useEffect(
     () => () => {
-      if (answeredRef.current && !exited.current && remainingRef.current <= 0) leaveIfLocked();
+      if (answeredRef.current && !startsTimer.current && !exited.current && remainingRef.current <= 0) leaveIfLocked();
     },
     [],
   );
@@ -327,6 +328,7 @@ function ConnectedAlertHost({
       // A throw here reaches the screen as a Toast and keeps the alert up (Q9, Q10).
       await ensureUnlockedFor(alert, optionIds);
       const payload = answerPayloadFor(optionIds, customReply, attachments);
+      startsTimer.current = payload.optionIds.includes("timer_start");
       setAnswered(answeredView(alert, payload.optionIds, payload.customReply || undefined, attachments));
       const id = await readClientId();
       try {
@@ -340,6 +342,7 @@ function ConnectedAlertHost({
         });
         setAnswered((view) => (view ? { ...view, queued: outcome === "queued", sentLocally: outcome === "sent" } : view));
       } catch (error) {
+        startsTimer.current = false;
         setAnswered(null);
         throw error;
       }

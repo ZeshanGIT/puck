@@ -62,7 +62,7 @@ export function usePushRegistration(enabled: boolean): boolean | null {
 }
 
 /** Question opened from a notification tap, including a cold start, or from the compact card. */
-export function useOpenedQuestionId(): string | null {
+export function useOpenedQuestionId(onOpenTimer: (questionId: string) => void): string | null {
   const [opened, setOpened] = useState<string | null>(() => peekOverlayOpen()?.questionId ?? null);
   // A lookup started before a live open must never replace that newer action.
   const openRevision = useRef(0);
@@ -125,12 +125,24 @@ export function useOpenedQuestionId(): string | null {
         if (cancelled) return;
         remove = mod.default.onForegroundEvent(({ type, detail }) => {
           if (type !== mod.EventType.PRESS) return;
+          const timerId = detail.notification?.data?.timerQuestionId;
+          if (typeof timerId === "string") {
+            openRevision.current += 1;
+            onOpenTimer(timerId);
+            return;
+          }
           const openedId = questionIdFromNotificationData(detail.notification?.data ?? null);
           if (openedId) { openRevision.current += 1; setOpened(openedId); }
         });
         const revision = openRevision.current;
         const initial = await mod.default.getInitialNotification();
         if (cancelled || !acceptInitialOpen(revision, openRevision.current)) return;
+        const initialTimerId = initial?.notification.data?.timerQuestionId;
+        if (typeof initialTimerId === "string") {
+          openRevision.current += 1;
+          onOpenTimer(initialTimerId);
+          return;
+        }
         const initialId = questionIdFromNotificationData(initial?.notification.data ?? null);
         if (initialId) { openRevision.current += 1; setOpened(initialId); }
       })
@@ -139,7 +151,7 @@ export function useOpenedQuestionId(): string | null {
       cancelled = true;
       remove();
     };
-  }, []);
+  }, [onOpenTimer]);
 
   return opened;
 }

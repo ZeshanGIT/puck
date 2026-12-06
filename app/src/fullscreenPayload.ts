@@ -17,6 +17,7 @@ export interface FullScreenAlert {
   bypassSilent?: boolean;
   requiresUnlock?: boolean;
   timerCompletion?: boolean;
+  timerInvitation?: boolean;
 }
 
 /** Same bounds as `ringSeconds` validation on `POST /alerts`. */
@@ -53,6 +54,7 @@ export function fullscreenAlert(payload: unknown): FullScreenAlert | null {
     if (value !== undefined) alert[flag] = value;
   }
   if (wireBoolean(data.timerCompletion) === true) alert.timerCompletion = true;
+  if (wireBoolean(data.timerInvitation) === true) alert.timerInvitation = true;
   return alert;
 }
 

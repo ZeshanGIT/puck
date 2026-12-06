@@ -135,7 +135,7 @@ function inUseWanted(settings: LocalSettings, alert: FullScreenAlert): InUsePres
       appOpen: isAppInForeground(),
       screenOn: isScreenOn(),
     },
-    fullScreenFor(settings, alert.priority, alert.botId),
+    alert.timerInvitation === true || fullScreenFor(settings, alert.priority, alert.botId),
   );
 }
 

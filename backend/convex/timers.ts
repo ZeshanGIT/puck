@@ -1,4 +1,4 @@
-import { deliveryBackoffMs } from "@puck/shared";
+import { cancelStep, deliveryBackoffMs } from "@puck/shared";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -10,8 +10,13 @@ import { alertPushMode } from "./lib/botSettings";
 import { requireClient } from "./lib/clientAuth";
 
 function view(timer: Doc<"timers">) {
-  const { _id, questionId, botName, label, message, durationMs, startedAt, endsAt, status } = timer;
-  return { id: _id, questionId, botName, label, message, durationMs, startedAt, endsAt, status };
+  const { _id, questionId, invitationId, botName, label, message, durationMs, startedAt, endsAt, status } = timer;
+  return { id: _id, questionId, invitationId, botName, label, message, durationMs, startedAt: startedAt ?? null,
+    endsAt: endsAt ?? null, status };
+}
+
+export async function timerForInvitation(ctx: QueryCtx, questionId: string) {
+  return ctx.db.query("timers").withIndex("by_invitation", (q) => q.eq("invitationId", questionId)).unique();
 }
 
 async function find(ctx: QueryCtx, id: string) {
@@ -24,17 +29,46 @@ export const start = internalMutation({
   handler: async (ctx, args) => {
     const bot = await ctx.db.get(args.botId);
     if (!bot?.userId || (bot.pairingState !== "paired" || bot.removedAt !== undefined)) return null;
-    const questionId = await allocateQuestionId(ctx);
-    const startedAt = Date.now();
-    const endsAt = startedAt + args.durationMs;
-    const id = await ctx.db.insert("timers", {
-      ...args, owner: bot.userId, botName: bot.name, questionId, startedAt, endsAt, status: "running",
+    const minutes = Math.floor(args.durationMs / 60_000);
+    const seconds = Math.floor(args.durationMs / 1000) % 60;
+    const duration = [minutes ? `${minutes}m` : "", seconds ? `${seconds}s` : ""].filter(Boolean).join(" ");
+    const { questionId: invitationId } = await insertAlert(ctx, args.botId, {
+      question: args.label,
+      message: args.message ? `${duration} · ${args.message}` : duration,
+      priority: "urgent",
+      selectionMode: "single", presentation: "swipe", options: [
+        { id: "timer_cancel", label: "Cancel timer", tone: "destructive" },
+        { id: "timer_start", label: "Start timer", rec: true },
+      ],
+      scheduledFor: null,
     });
-    await ctx.scheduler.runAt(endsAt, internal.timers.finish, { id });
-    await ctx.scheduler.runAfter(0, internal.push.sendTimer, { id });
+    const questionId = await allocateQuestionId(ctx);
+    const id = await ctx.db.insert("timers", {
+      ...args, owner: bot.userId, botName: bot.name, questionId, invitationId, status: "pending",
+    });
     return view((await ctx.db.get(id))!);
   },
 });
+
+/** Resolve the invitation within the same transaction as the alert answer. */
+export async function answerTimerInvitation(ctx: MutationCtx, questionId: string, start: boolean, clientId?: string) {
+  const timer = await timerForInvitation(ctx, questionId);
+  if (timer?.status !== "pending") return;
+  if (!start) {
+    await cancelRunning(ctx, timer, "app");
+    return;
+  }
+  const bot = await ctx.db.get(timer.botId);
+  if (bot?.userId !== timer.owner || bot.pairingState !== "paired" || bot.removedAt !== undefined) {
+    await cancelRunning(ctx, timer);
+    return;
+  }
+  const startedAt = Date.now();
+  const endsAt = startedAt + timer.durationMs;
+  await ctx.db.patch(timer._id, { status: "running", startedAt, endsAt, startedBy: clientId });
+  await ctx.scheduler.runAt(endsAt, internal.timers.finish, { id: timer._id });
+  await ctx.scheduler.runAfter(0, internal.push.sendTimer, { id: timer._id });
+}
 
 export const finish = internalMutation({
   args: { id: v.id("timers") },
@@ -58,10 +92,19 @@ export const finish = internalMutation({
 
 type CancelSource = "app" | "cli";
 
-async function cancelRunning(ctx: MutationCtx, timer: Doc<"timers">, canceledBy?: CancelSource) {
-  if (timer.status !== "running") return view(timer);
+export async function cancelRunning(ctx: MutationCtx, timer: Doc<"timers">, canceledBy?: CancelSource) {
+  if (timer.status !== "running" && timer.status !== "pending") return view(timer);
   await ctx.db.patch(timer._id, { status: "canceled" });
-  await ctx.scheduler.runAfter(0, internal.push.sendTimer, { id: timer._id });
+  if (timer.status === "running") {
+    await ctx.scheduler.runAfter(0, internal.push.sendTimer, { id: timer._id });
+  } else if (timer.invitationId) {
+    const invitationId = timer.invitationId;
+    const alert = await ctx.db.query("alerts").withIndex("by_questionId", (q) => q.eq("questionId", invitationId)).unique();
+    if (alert && (alert.status === "pending" || alert.status === "snoozed" || alert.status === "scheduled") && cancelStep(alert.status) === "cancelled") {
+      await ctx.db.patch(alert._id, { status: "cancelled", updatedAt: Date.now() });
+      await ctx.scheduler.runAfter(0, internal.push.sendDismiss, { questionId: invitationId });
+    }
+  }
   await queueWebhook(ctx, timer, "canceled", canceledBy);
   return view({ ...timer, status: "canceled" });
 }
@@ -97,7 +140,9 @@ export const running = query({
     const client = await requireClient(ctx, clientId);
     const timers = await ctx.db.query("timers")
       .withIndex("by_owner_status", (q) => q.eq("owner", client.userId!).eq("status", "running")).collect();
-    return timers.map(view);
+    return timers.flatMap((timer) => timer.startedAt === undefined || timer.endsAt === undefined ? [] : [{
+      ...view(timer), startedAt: timer.startedAt, endsAt: timer.endsAt, startedBy: timer.startedBy,
+    }]);
   },
 });
 
@@ -115,14 +160,14 @@ export const pushState = internalQuery({
   args: { id: v.id("timers") },
   handler: async (ctx, { id }) => {
     const timer = await ctx.db.get(id);
-    if (!timer || timer.status === "done") return null;
+    if (!timer || timer.status === "done" || timer.startedAt === undefined || timer.endsAt === undefined) return null;
     const bot = await ctx.db.get(timer.botId);
     if (!bot || (timer.status === "running" && alertPushMode(bot, Date.now()) === "muted")) return null;
     const clients = await ctx.db.query("clients").withIndex("by_userId", (q) => q.eq("userId", timer.owner)).take(50);
     const tokens = [...new Set(clients.filter((client) => client.platform === "android").flatMap(
       (client) => client.pushToken ? [client.pushToken] : [],
     ))];
-    return { timer: view(timer), publicBotId: bot.id, tokens };
+    return { timer: { ...view(timer), endsAt: timer.endsAt }, publicBotId: bot.id, tokens };
   },
 });
 
@@ -137,7 +182,7 @@ async function queueWebhook(
   const event = status === "done" ? "timer_finished" : "timer_canceled";
   const { _id: timerId, label, message, startedAt, endsAt } = timer;
   const body = JSON.stringify({
-    event, timerId, label, message: message ?? null, startedAt, endsAt, status, canceledBy,
+    event, timerId, label, message: message ?? null, startedAt: startedAt ?? null, endsAt: endsAt ?? null, status, canceledBy,
   });
   await ctx.scheduler.runAfter(0, internal.timers.deliverWebhook, { timerId, event, body, attempt: 1 });
 }

@@ -101,6 +101,7 @@ export interface H1HomeProps {
   footer?: ReactNode;
   timers?: readonly RunningTimer[];
   onCancelTimer?: (timer: RunningTimer) => void;
+  onOpenTimer?: (timer: RunningTimer) => void;
 }
 
 export function H1Home(props: H1HomeProps) {
@@ -148,10 +149,10 @@ export function H1Home(props: H1HomeProps) {
           </>
         ) : null}
 
-        {props.timers?.length && props.onCancelTimer ? (
+        {props.timers?.length && props.onCancelTimer && props.onOpenTimer ? (
           <>
             <Section label="Timers" />
-            <RunningTimers timers={props.timers} onCancel={props.onCancelTimer} />
+            <RunningTimers timers={props.timers} onCancel={props.onCancelTimer} onOpen={props.onOpenTimer} />
           </>
         ) : null}
         <WorkingNow activities={props.live} now={now} onOpen={props.onOpenLive} />
@@ -378,6 +379,7 @@ export interface ConnectedH1HomeProps {
   onSettings: () => void;
   /** A tap on a PAIRING card: B4 for that bot. */
   onOpenPairing?: (botId: string) => void;
+  onOpenTimer: (timer: RunningTimer) => void;
   footer?: ReactNode;
 }
 
@@ -493,6 +495,7 @@ export function ConnectedH1Home(props: ConnectedH1HomeProps) {
         if (activity.link) void Linking.openURL(activity.link.url).catch((error: unknown) => console.error(readableError(error)));
       }}
       timers={timers}
+      onOpenTimer={props.onOpenTimer}
       onCancelTimer={(timer) => {
         if (!clientId) return;
         void cancelTimer({ clientId, id: timer.id }).then((result) => {

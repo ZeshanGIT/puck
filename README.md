@@ -333,7 +333,7 @@ puck timer list
 puck timer cancel TIMER_ID
 ```
 
-Start prints the timer ID immediately. Durations such as `90s`, `20m`, and `1h30m` work. Use the bot's existing webhook to react when the timer ends or is canceled. A finished timer also sends an urgent page to the phone. Canceling clears the countdown without sending a page.
+Start sends a swipe alert and prints the timer ID immediately. The timer stays `pending` until the owner swipes **Start timer**. **Cancel timer** or a custom reply closes the invitation without starting it. Snoozing leaves the invitation pending. Durations such as `90s`, `20m`, and `1h30m` work. Use the bot's existing webhook to react when the timer ends or is canceled. A finished timer also sends an urgent page to the phone. Canceling clears the countdown without sending a page.
 
 The webhook receives JSON like this:
 
@@ -350,4 +350,4 @@ The webhook receives JSON like this:
 }
 ```
 
-Completion uses `event: "timer_finished"` and `status: "done"`. Timestamps are Unix epoch milliseconds, and `message` is `null` if omitted. `canceledBy` is `"app"` or `"cli"` when known and is otherwise omitted. Return 2xx after accepting the event. Puck uses the existing Authorization header and makes up to four attempts. Deduplicate retries by `timerId` and `event`. Bots without webhooks receive no callback. The CLI's `--wait` and `puck timer wait` remain available for manual use.
+Completion uses `event: "timer_finished"` and `status: "done"`. Timestamps are Unix epoch milliseconds, and `message` is `null` if omitted. `canceledBy` is `"app"` or `"cli"` when known and is otherwise omitted. Return 2xx after accepting the event. Puck uses the existing Authorization header and makes up to four attempts. Deduplicate retries by `timerId` and `event`. Bots without webhooks receive no callback. If the invitation is canceled before the timer starts, `startedAt` and `endsAt` are both `null`.

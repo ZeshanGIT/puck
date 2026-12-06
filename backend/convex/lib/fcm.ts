@@ -28,6 +28,7 @@ export interface PushAlert {
   bypassSilent?: boolean;
   requiresUnlock?: boolean;
   timerCompletion?: boolean;
+  timerInvitation?: boolean;
 }
 
 /** The longest message text sent in a push, the same as `message` on `POST /alerts`. */
@@ -117,9 +118,10 @@ export function fcmFullScreenMessage(alert: PushAlert) {
   if (alert.bypassSilent !== undefined) data.bypassSilent = String(alert.bypassSilent);
   if (alert.requiresUnlock !== undefined) data.requiresUnlock = String(alert.requiresUnlock);
   if (alert.timerCompletion) data.timerCompletion = "true";
-  // Only a spoken alert needs its message on the phone before the app opens. The key is not
+  if (alert.timerInvitation) data.timerInvitation = "true";
+  // Spoken alerts and timer invitations need their message before the app opens. The key is not
   // `message`, which Expo would turn into its own notification text.
-  if (alert.speak === true && alert.message) data.alertMessage = alert.message.slice(0, PUSH_MESSAGE_MAX);
+  if ((alert.speak === true || alert.timerInvitation) && alert.message) data.alertMessage = alert.message.slice(0, PUSH_MESSAGE_MAX);
   return {
     message: {
       token: alert.pushToken,

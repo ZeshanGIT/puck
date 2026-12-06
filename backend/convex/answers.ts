@@ -1,3 +1,4 @@
+import { answerTimerInvitation } from "./timers";
 import {
   AlertValidationError,
   decideAlert,
@@ -103,6 +104,7 @@ export const record = mutationGeneric({
       updatedAt: now,
       ...(client ? { answeredByClientId: client._id } : {}),
     });
+    await answerTimerInvitation(ctx, alert.questionId, args.optionIds.includes("timer_start"), client?._id);
     await ctx.scheduler.runAfter(0, internal.delivery.deliver, { answerId });
     // Every other client drops its copy of the alert ("answered elsewhere", A9).
     await ctx.scheduler.runAfter(0, internal.push.sendDismiss, {

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createProgram } from "./program";
 import { parseTimerDuration } from "./timers";
 
 test("parses single and compound timer durations", () => {
@@ -12,4 +13,11 @@ test("rejects invalid timer durations", () => {
   for (const input of ["", "20", "-20m", "1m2h", "0s", "168h1s", "1.5h"]) {
     expect(() => parseTimerDuration(input)).toThrow();
   }
+});
+
+test("timer help has no polling command or flag", () => {
+  const group = createProgram().commands.find((command) => command.name() === "timer")!;
+  expect(group.commands.map((command) => command.name())).toEqual(["start", "list", "cancel"]);
+  expect(group.commands.find((command) => command.name() === "start")?.options
+    .some((option) => option.long === "--wait")).toBe(false);
 });
