@@ -20,10 +20,10 @@
  * out the banners from the phone's real states.
  */
 import { clientApi } from "@puck/client";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { hasDndAccess } from "puck-full-screen";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { AppState, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "../ui/Text";
 import Svg, { Circle, Path } from "react-native-svg";
 import { isQueuedLocally } from "../answerQueue";
@@ -62,6 +62,8 @@ import { useTheme } from "../ui/theme";
 import { fontFamily } from "../ui/tokens";
 import { PUCK_HOME_BLOB } from "../ui/puckBrandBlob";
 import { useOnline } from "./A10Offline";
+import { RunningTimers, type RunningTimer } from "./RunningTimers";
+import { cancelTimerNotifications } from "../timerNotification";
 import { WorkingNow } from "./WorkingNow";
 
 const MAX_FONT_SCALE = 1.3;
@@ -97,6 +99,8 @@ export interface H1HomeProps {
   onOpenLive?: (activity: LiveActivity) => void;
   /** Under everything: sign out, the dev links. */
   footer?: ReactNode;
+  timers?: readonly RunningTimer[];
+  onCancelTimer?: (timer: RunningTimer) => void;
 }
 
 export function H1Home(props: H1HomeProps) {
@@ -107,7 +111,7 @@ export function H1Home(props: H1HomeProps) {
   const t = useTheme().tokens;
   const stackable = needs ? stackableCount(needs) : 0;
   const live = (props.live?.length ?? 0) > 0;
-  const allClear = !noBots && needs !== undefined && needs.length === 0 && pairings.length === 0 && !live;
+  const allClear = !noBots && needs !== undefined && needs.length === 0 && pairings.length === 0 && !live && !props.timers?.length;
   const needCount = (needs?.length ?? 0) + pairings.length;
 
   return (
@@ -144,6 +148,12 @@ export function H1Home(props: H1HomeProps) {
           </>
         ) : null}
 
+        {props.timers?.length && props.onCancelTimer ? (
+          <>
+            <Section label="Timers" />
+            <RunningTimers timers={props.timers} onCancel={props.onCancelTimer} />
+          </>
+        ) : null}
         <WorkingNow activities={props.live} now={now} onOpen={props.onOpenLive} />
 
         {allClear ? (
@@ -449,6 +459,8 @@ export function ConnectedH1Home(props: ConnectedH1HomeProps) {
   const pairings = usePairingRequests(clientId);
   const live = useLiveActivities(clientId);
 
+  const timers = useQuery(clientApi.timers.running, clientId ? { clientId } : "skip");
+  const cancelTimer = useMutation(clientApi.timers.cancel);
   const waiting = useQuery(clientApi.alerts.waiting, clientId ? { clientId } : "skip");
 
   const queuedKey = (waiting ?? []).map((alert) => (isQueuedLocally(alert.questionId) ? alert.questionId : "")).join("|");
@@ -479,6 +491,13 @@ export function ConnectedH1Home(props: ConnectedH1HomeProps) {
       live={live}
       onOpenLive={(activity) => {
         if (activity.link) void Linking.openURL(activity.link.url).catch((error: unknown) => console.error(readableError(error)));
+      }}
+      timers={timers}
+      onCancelTimer={(timer) => {
+        if (!clientId) return;
+        void cancelTimer({ clientId, id: timer.id }).then((result) => {
+          if (result.status === "canceled") void cancelTimerNotifications(timer.questionId, timer.endsAt).catch(() => {});
+        }).catch(() => Alert.alert("Couldn’t cancel timer", "Try again when Puck is online."));
       }}
       footer={props.footer}
     />

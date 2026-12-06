@@ -89,7 +89,7 @@ export const sendTarget = internalActionGeneric({
         body: JSON.stringify(fcmBody({ pushToken: entry.pushToken, questionId: current.questionId,
           question: current.question, botName: current.botName, priority: current.priority,
           fullScreen: entry.fullScreenAllowed, ttlSeconds: Math.max(0, Math.floor((args.deadline - Date.now()) / 1000)),
-          ...pushAlertExtras(current) })), signal: AbortSignal.timeout(15_000),
+          timerCompletion: current.timerCompletion, ...pushAlertExtras(current) })), signal: AbortSignal.timeout(15_000),
       });
       if (response.ok) return null;
       status = response.status;
@@ -230,56 +230,79 @@ export const sendLive = internalActionGeneric({
       console.log(`live push skipped: ${target.reason}`);
       return null;
     }
-    const raw = readEnv("FIREBASE_SERVICE_ACCOUNT");
-    if (!raw) {
-      console.log("live push skipped: firebase is not configured");
-      return null;
-    }
-    let account;
-    let accessToken;
-    try {
-      account = readServiceAccount(raw);
-      accessToken = await googleAccessToken(account.clientEmail, account.privateKey);
-    } catch {
-      console.log("live push failed: request");
-      return null;
-    }
-    const url = `https://fcm.googleapis.com/v1/projects/${account.projectId}/messages:send`;
-    let sent = 0;
-    for (const entry of target.targets) {
-      try {
-        const response = await fetch(url, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${accessToken}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(
-            fcmLiveMessage({
-              pushToken: entry.pushToken,
-              activityId: target.activityId,
-              botId: target.botId,
-              botName: target.botName,
-              colour: target.colour,
-              title: target.title,
-              currentStep: target.currentStep,
-              note: target.note,
-              state: target.state,
-              stepIndex: target.stepIndex,
-              stepCount: target.stepCount,
-              startedAt: target.startedAt,
-              updatedAt: target.updatedAt,
-            }),
-          ),
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (response.ok) sent += 1;
-        else console.log(`live push failed: ${fcmErrorStatus(await response.text())}`);
-      } catch {
-        console.log("live push failed: request");
-      }
-    }
-    console.log(pushSummary(sent, target.targets.length));
+    await sendDataMessages("live", target.targets.map(({ pushToken }) => fcmLiveMessage({
+      pushToken,
+      activityId: target.activityId,
+      botId: target.botId,
+      botName: target.botName,
+      colour: target.colour,
+      title: target.title,
+      currentStep: target.currentStep,
+      note: target.note,
+      state: target.state,
+      stepIndex: target.stepIndex,
+      stepCount: target.stepCount,
+      startedAt: target.startedAt,
+      updatedAt: target.updatedAt,
+    })));
     return null;
   },
 });
+
+export const sendTimer = internalActionGeneric({
+  args: { id: v.id("timers") },
+  handler: async (ctx, { id }) => {
+    const state = await ctx.runQuery(internal.timers.pushState, { id });
+    if (!state || state.tokens.length === 0) return;
+    const { timer, tokens } = state;
+    const ttl = timer.status === "running" ? Math.ceil((timer.endsAt - Date.now()) / 1000) : 86_400;
+    if (ttl <= 0) return;
+    await sendDataMessages("timer", tokens.map((token) => ({
+      message: {
+        token,
+        data: {
+          kind: "timer", id: timer.id, status: timer.status, questionId: timer.questionId,
+          botId: state.publicBotId, label: timer.label, botName: timer.botName, timerMessage: timer.message?.slice(0, 300) ?? "", endsAt: String(timer.endsAt),
+        },
+        android: { priority: "HIGH", ttl: `${ttl}s` },
+      },
+    })));
+  },
+});
+
+async function sendDataMessages(kind: string, bodies: unknown[]): Promise<void> {
+  const raw = readEnv("FIREBASE_SERVICE_ACCOUNT");
+  if (!raw) {
+    console.log(`${kind} push skipped: firebase is not configured`);
+    return;
+  }
+  let account;
+  let accessToken;
+  try {
+    account = readServiceAccount(raw);
+    accessToken = await googleAccessToken(account.clientEmail, account.privateKey);
+  } catch {
+    console.log(`${kind} push failed: request`);
+    return;
+  }
+  const url = `https://fcm.googleapis.com/v1/projects/${account.projectId}/messages:send`;
+  let sent = 0;
+  for (const body of bodies) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.ok) sent += 1;
+      else console.log(`${kind} push failed: ${fcmErrorStatus(await response.text())}`);
+    } catch {
+      console.log(`${kind} push failed: request`);
+    }
+  }
+  console.log(pushSummary(sent, bodies.length));
+}

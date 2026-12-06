@@ -284,6 +284,62 @@ http.route({
   }),
 });
 
+http.route({
+  path: "/timers",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticate(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body: unknown = await request.json().catch(() => null);
+    if (!isRecord(body) || typeof body.durationMs !== "number" ||
+        !Number.isSafeInteger(body.durationMs) || body.durationMs < 1000 || body.durationMs > 604_800_000) {
+      return json({ error: "duration must be between 1 second and 7 days" }, 400);
+    }
+    try {
+      const input = validateCreateAlert({
+        question: body.label, message: body.message, priority: "urgent",
+        selectionMode: "single", options: [],
+      });
+      const timer = await ctx.runMutation(internal.timers.start, {
+        botId: auth.botDocId, durationMs: body.durationMs, label: input.question, message: input.message,
+      });
+      return timer ? json(timer, 201) : json({ error: "timer requires a bot paired to an account" }, 403);
+    } catch (error) {
+      if (error instanceof AlertValidationError) return json({ error: error.message }, 400);
+      throw error;
+    }
+  }),
+});
+
+http.route({
+  path: "/timers",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticate(ctx, request);
+    if (auth instanceof Response) return auth;
+    return json(await ctx.runQuery(internal.timers.list, { botId: auth.botDocId }), 200);
+  }),
+});
+
+for (const method of ["GET", "POST"] as const) {
+  http.route({
+    pathPrefix: "/timers/",
+    method,
+    handler: httpAction(async (ctx, request) => {
+      const auth = await authenticate(ctx, request);
+      if (auth instanceof Response) return auth;
+      const pathname = new URL(request.url).pathname;
+      const match = (method === "GET" ? /^\/timers\/([a-z0-9]+)$/u : /^\/timers\/([a-z0-9]+)\/cancel$/u).exec(pathname);
+      if (!match?.[1]) return json({ error: "timer not found" }, 404);
+      const args = { botId: auth.botDocId, id: match[1] };
+      const timer = method === "GET"
+        ? await ctx.runQuery(internal.timers.byBot, args)
+        : await ctx.runMutation(internal.timers.cancelByBot, args);
+      return timer ? json(timer, 200) : json({ error: "timer not found" }, 404);
+    }),
+  });
+}
+
 function liveFailure(error: unknown): Response {
   const message = error instanceof Error ? error.message : "";
   if (message.includes("no running activity")) return json({ error: "no running activity" }, 409);

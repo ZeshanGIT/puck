@@ -16,6 +16,7 @@ export interface FullScreenAlert {
   bypassDnd?: boolean;
   bypassSilent?: boolean;
   requiresUnlock?: boolean;
+  timerCompletion?: boolean;
 }
 
 /** Same bounds as `ringSeconds` validation on `POST /alerts`. */
@@ -51,6 +52,7 @@ export function fullscreenAlert(payload: unknown): FullScreenAlert | null {
     const value = wireBoolean(data[flag]);
     if (value !== undefined) alert[flag] = value;
   }
+  if (wireBoolean(data.timerCompletion) === true) alert.timerCompletion = true;
   return alert;
 }
 
@@ -65,7 +67,7 @@ function wireNumber(value: unknown): number | undefined {
   return typeof number === "number" && Number.isInteger(number) ? number : undefined;
 }
 
-function notificationData(payload: unknown): Record<string, unknown> | null {
+export function notificationData(payload: unknown): Record<string, unknown> | null {
   const record = asRecord(payload);
   if (!record) return null;
   const nested = asRecord(record.data);

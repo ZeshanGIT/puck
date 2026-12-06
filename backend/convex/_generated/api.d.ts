@@ -38,6 +38,7 @@ import type * as lib_pushTargets from "../lib/pushTargets.js";
 import type * as live from "../live.js";
 import type * as migrations from "../migrations.js";
 import type * as push from "../push.js";
+import type * as timers from "../timers.js";
 
 import type {
   ApiFromModules,
@@ -76,6 +77,7 @@ declare const fullApi: ApiFromModules<{
   live: typeof live;
   migrations: typeof migrations;
   push: typeof push;
+  timers: typeof timers;
 }>;
 
 /**

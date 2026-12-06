@@ -1,3 +1,5 @@
+import { handleCardReply } from "./cardReply";
+import { cancelTimerNotifications, showTimerNotifications, takeTimerBackup, TIMER_DONE_ACTION, timerPush } from "./timerNotification";
 import notifee, {
   AlarmType,
   AndroidImportance,
@@ -576,6 +578,11 @@ export async function handleNotifeeEvent(event: Event): Promise<void> {
   if (event.type === EventType.ACTION_PRESS && handleFloatAction(event, event.detail.pressAction?.id)) return;
   const questionId = event.detail.notification?.data?.questionId;
   if (typeof questionId !== "string") return;
+  if (event.type === EventType.ACTION_PRESS && event.detail.pressAction?.id === TIMER_DONE_ACTION) {
+    await cancelTimerNotifications(questionId);
+    await handleCardReply({ questionId, optionIds: ["done"], text: "", nonce: 0 }, () => {});
+    return;
+  }
   if (event.type === EventType.DISMISSED) {
     forget(questionId);
     afterCall.delete(questionId);
@@ -609,8 +616,23 @@ export async function handleUrgentTask(data: unknown): Promise<void> {
     await handleLivePush(live);
     return;
   }
+  const timer = timerPush(data);
+  if (timer) {
+    await serialize(timer.questionId, () => showTimerNotifications(timer, async (alert) => {
+      const settings = await loadLocalSettings();
+      return ensureChannel("urgent", { dnd: false, silent: false }, false, ringtoneFor(settings, alert.botId, "urgent"));
+    }));
+    return;
+  }
   const alert = fullscreenAlert(data);
   if (!alert) return;
+  if (alert.timerCompletion) {
+    let alreadyRang = false;
+    await serialize(alert.questionId, async () => {
+      alreadyRang = await takeTimerBackup(alert.questionId);
+    }).catch(() => {});
+    if (alreadyRang) return;
+  }
   await displayUrgent(alert);
 }
 

@@ -80,6 +80,22 @@ export const storedAttachment = v.object({
 });
 
 export default defineSchema({
+  timers: defineTable({
+    botId: v.id("bots"),
+    owner: v.string(),
+    botName: v.string(),
+    questionId: v.string(),
+    label: v.string(),
+    message: v.optional(v.string()),
+    durationMs: v.number(),
+    startedAt: v.number(),
+    endsAt: v.number(),
+    status: v.union(v.literal("running"), v.literal("done"), v.literal("canceled")),
+  })
+    .index("by_bot", ["botId"])
+    .index("by_owner_status", ["owner", "status"])
+    .index("by_question", ["questionId"]),
+
   bots: defineTable({
     id: v.string(),
     name: v.string(),

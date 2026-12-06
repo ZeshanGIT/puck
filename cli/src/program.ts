@@ -1,3 +1,4 @@
+import { addTimerCommands } from "./timers";
 import { Command } from "commander";
 import { versionLine } from "./build";
 import { login, logout, openBrowser, signedInToken, whoami } from "./account";
@@ -222,5 +223,6 @@ export function createProgram(runtime: Runtime = defaultRuntime()): Command {
       runtime.stdout(await setBotWebhook(options.bot, runtime));
     });
 
+  addTimerCommands(program, runtime);
   return program;
 }

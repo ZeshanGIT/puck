@@ -145,7 +145,7 @@ export async function addBot(name: string, runtime: Runtime, options: AddBotOpti
   return "approved\n";
 }
 
-async function openBot(bot: string | undefined, runtime: Runtime) {
+export async function openBot(bot: string | undefined, runtime: Runtime) {
   const config = await loadConfig(runtime.configDir, runtime.env);
   const botId = bot ?? config.defaultBot;
   if (!botId) throw new CliError("pass --bot <bot-id>");

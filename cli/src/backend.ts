@@ -361,7 +361,7 @@ function parseAttachments(value: unknown): AlertAttachmentView[] {
   return files;
 }
 
-async function botRequest(siteUrl: string, path: string, method: "GET" | "POST", botId: string, secret: string, body?: BotPage): Promise<unknown> {
+export async function botRequest(siteUrl: string, path: string, method: "GET" | "POST", botId: string, secret: string, body?: object): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(`${siteUrl}${path}`, {
@@ -376,7 +376,7 @@ async function botRequest(siteUrl: string, path: string, method: "GET" | "POST",
   } catch {
     throw new CliError("could not reach the deployment");
   }
-  const subject = body ? "bot page" : "alert";
+  const subject = path.startsWith("/timers") ? "timer" : body ? "bot page" : "alert";
   const text = await response.text();
   if (!response.ok) {
     let message = `${subject} was not accepted (${response.status})`;

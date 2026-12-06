@@ -79,6 +79,7 @@ mock.module("@notifee/react-native", () => ({
   },
   AlarmType: { SET_AND_ALLOW_WHILE_IDLE: 1 },
   AndroidImportance: { HIGH: 4, DEFAULT: 3 },
+  AndroidNotificationSetting: { ENABLED: 1 },
   AndroidVisibility: { PUBLIC: 1 },
   EventType: { PRESS: 1, DISMISSED: 0 },
   TriggerType: { TIMESTAMP: 0 },

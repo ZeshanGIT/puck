@@ -19,6 +19,7 @@ export const modules: Record<string, () => Promise<unknown>> = {
   "../convex/live.ts": () => import("../convex/live"),
   "../convex/migrations.ts": () => import("../convex/migrations"),
   "../convex/push.ts": () => import("../convex/push"),
+  "../convex/timers.ts": () => import("../convex/timers"),
 };
 
 export function newTest() {

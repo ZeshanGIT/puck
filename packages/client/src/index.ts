@@ -29,6 +29,7 @@ export const clientApi = {
     sendTest: api.alerts.sendTest,
     wakeSnoozed: api.alerts.wakeSnoozed,
   },
+  timers: { running: api.timers.running, cancel: api.timers.cancel },
   live: {
     forUser: api.live.forUser,
     archive: api.live.archive,

@@ -64,11 +64,8 @@ interface NewAlert extends AlertExtras {
   ownerUserId?: string;
 }
 
-/** Allocates a question id, inserts the alert and schedules its push (or its release). */
-async function insertAlert(ctx: MutationCtx, botDocId: Id<"bots">, args: NewAlert): Promise<{ questionId: string }> {
-  const bot = await ctx.db.get(botDocId);
-  if (!bot || bot.pairingState !== "paired") throw new Error("bot is not paired");
-
+/** Reserves the same ID namespace for alerts and timer completion pages. */
+export async function allocateQuestionId(ctx: MutationCtx): Promise<string> {
   let questionId = "";
   for (let attempt = 0; attempt < 8; attempt++) {
     const candidate = newQuestionId();
@@ -77,13 +74,28 @@ async function insertAlert(ctx: MutationCtx, botDocId: Id<"bots">, args: NewAler
       .query("alerts")
       .withIndex("by_questionId", (q) => q.eq("questionId", candidate))
       .unique();
-    if (!existing) {
+    const timer = await ctx.db.query("timers")
+      .withIndex("by_question", (q) => q.eq("questionId", candidate)).unique();
+    if (!existing && !timer) {
       questionId = candidate;
       break;
     }
   }
   if (!questionId) throw new Error("could not allocate a question id");
 
+  return questionId;
+}
+
+/** Inserts the alert and schedules its push (or its release). */
+export async function insertAlert(
+  ctx: MutationCtx,
+  botDocId: Id<"bots">,
+  args: NewAlert,
+  reservedQuestionId?: string,
+): Promise<{ questionId: string }> {
+  const bot = await ctx.db.get(botDocId);
+  if (!bot || bot.pairingState !== "paired") throw new Error("bot is not paired");
+  const questionId = reservedQuestionId ?? await allocateQuestionId(ctx);
   const now = Date.now();
   // The alert's owner: the bot's owner, or for the built-in bot the target client's user.
   const owner = deriveAlertOwner({
@@ -485,6 +497,7 @@ export const loadForPush = internalQueryGeneric({
       questionId: v.string(),
       question: v.string(),
       botName: v.string(),
+      timerCompletion: v.optional(v.boolean()),
       pushGeneration: v.number(),
       pushExpiresAt: v.number(),
       /** The bot's public id, for the phone's per-bot overrides. */
@@ -528,12 +541,15 @@ export const loadForPush = internalQueryGeneric({
       targetClientId: alert.targetClientId,
     });
     if (targets.length === 0) return { send: false as const, reason: "no device token" as const };
+    const timer = await ctx.db.query("timers")
+      .withIndex("by_question", (q) => q.eq("questionId", alert.questionId)).unique();
     return {
       send: true as const,
       targets,
       questionId: alert.questionId,
       question: alert.question,
       botName: bot.name,
+      ...(timer ? { timerCompletion: true } : {}),
       pushGeneration: alert.updatedAt,
       pushExpiresAt: Math.min(alert.expiresAt ?? Infinity, Date.now() + 5 * 60_000),
       botId: bot.id,
