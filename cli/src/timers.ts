@@ -44,7 +44,7 @@ async function wait(timer: Timer, poll: () => Promise<Timer>, runtime: Runtime) 
 }
 
 export function addTimerCommands(program: Command, runtime: Runtime) {
-  const group = program.command("timer").description("start, list, cancel or wait for a phone timer");
+  const group = program.command("timer").description("manage phone timers; bots receive completion and cancellation by webhook");
   const command = (name: string, description: string) => group.command(name).description(description)
     .option("--bot <bot-id>", "bot id, or the default in config.json")
     .option("--json", "print the timer as JSON");
@@ -56,9 +56,10 @@ export function addTimerCommands(program: Command, runtime: Runtime) {
   };
 
   command("start <duration>", "start a timer (20m, 90s or 1h30m)")
+    .addHelpText("after", "\nThe bot webhook receives timer_finished or timer_canceled with timerId, label, message, startedAt, endsAt, status, and canceledBy when known.")
     .requiredOption("--label <text>", "timer label")
     .option("--message <text>", "show a message when the timer ends")
-    .option("--wait", "wait for completion (exit 0 done, 1 canceled)")
+    .option("--wait", "manual poll (exit 0 done, 1 canceled); bots should use the webhook")
     .action(async (duration: string, options: Options & { label: string; message?: string; wait?: boolean }) => {
       const durationMs = parseTimerDuration(duration);
       const request = await timerClient(options, runtime);
@@ -83,7 +84,7 @@ export function addTimerCommands(program: Command, runtime: Runtime) {
     print(timer, options, `${timer.id} ${timer.status}`);
   });
 
-  command("wait <id>", "wait for completion (exit 0 done, 1 canceled)").action(async (id: string, options: Options) => {
+  command("wait <id>", "manual poll (exit 0 done, 1 canceled); bots should use the webhook").action(async (id: string, options: Options) => {
     const path = timerPath(id);
     const request = await timerClient(options, runtime);
     const poll = async () => readTimer(await request(path, "GET"));

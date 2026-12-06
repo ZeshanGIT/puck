@@ -37,3 +37,68 @@ test("timer completion creates one urgent page, and cancel prevents a page", asy
   });
   await t.finishInProgressScheduledFunctions();
 });
+
+test("the owning webhook receives one finished event and cancellations from the app and CLI", async () => {
+  const { ENCRYPTION_ENV, encryptHeader } = await import("../convex/lib/crypto");
+  const originalKey = process.env[ENCRYPTION_ENV];
+  const originalFetch = globalThis.fetch;
+  const calls: { authorization: string | null; method: string | undefined; body: unknown }[] = [];
+  process.env[ENCRYPTION_ENV] = btoa("0123456789abcdef0123456789abcdef");
+  globalThis.fetch = Object.assign(async (_input: string | URL | Request, init?: RequestInit) => {
+    calls.push({
+      authorization: new Headers(init?.headers).get("authorization"),
+      method: init?.method,
+      body: JSON.parse(String(init?.body)),
+    });
+    return new Response(null, { status: 204 });
+  }, { preconnect: originalFetch.preconnect });
+  try {
+    const t = newTest();
+    const header = await encryptHeader("Bearer test-header");
+    const { botId, clientId } = await t.run(async (ctx) => ({
+      botId: await ctx.db.insert("bots", {
+        id: "timer-12345", name: "Timer bot", secretHash: "", webhookUrl: "https://example.invalid",
+        webhookHeader: header, routine: "", pairingState: "paired", userId: "owner", createdAt: 0,
+      }),
+      clientId: await ctx.db.insert("clients", {
+        userId: "owner", platform: "android", name: "Pixel", lastSeenAt: 0, createdAt: 0,
+      }),
+    }));
+    const owner = t.withIdentity({
+      subject: "owner", issuer: `https://${(await import("@puck/shared")).DEV_CLERK_FRONTEND_API}`,
+    });
+    const start = async (message?: string) =>
+      (await t.mutation(internal.timers.start, { botId, label: "Test timer", durationMs: 60_000, message }))!;
+    const finished = await start("All done");
+    const cli = await start();
+    const app = await start();
+    await t.mutation(internal.timers.finish, { id: finished.id });
+    await t.mutation(internal.timers.finish, { id: finished.id });
+    await t.mutation(internal.timers.cancelByBot, { botId, id: cli.id });
+    await t.mutation(internal.timers.cancelByBot, { botId, id: cli.id });
+    await owner.mutation(api.timers.cancel, { clientId, id: app.id });
+    await t.mutation(internal.timers.finish, { id: cli.id });
+    // Zero-delay jobs become in-progress on the next event-loop turn.
+    for (let turn = 0; turn < 50 && calls.length < 3; turn++) {
+      await Bun.sleep(1);
+      await t.finishInProgressScheduledFunctions();
+    }
+    expect(calls).toHaveLength(3);
+    for (const [timer, event, status, canceledBy] of [
+      [finished, "timer_finished", "done", undefined],
+      [cli, "timer_canceled", "canceled", "cli"],
+      [app, "timer_canceled", "canceled", "app"],
+    ] as const) {
+      const body = {
+        timerId: timer.id, label: timer.label, message: timer.message ?? null,
+        startedAt: timer.startedAt, endsAt: timer.endsAt, event, status,
+        ...(canceledBy ? { canceledBy } : {}),
+      };
+      expect(calls).toContainEqual({ method: "POST", authorization: "Bearer test-header", body });
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env[ENCRYPTION_ENV];
+    else process.env[ENCRYPTION_ENV] = originalKey;
+  }
+});

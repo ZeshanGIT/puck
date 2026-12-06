@@ -1,8 +1,11 @@
+import { deliveryBackoffMs } from "@puck/shared";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { allocateQuestionId, insertAlert } from "./alerts";
+import { postWebhook } from "./delivery";
+import { deliveryRoute } from "./lib/builtInBot";
 import { alertPushMode } from "./lib/botSettings";
 import { requireClient } from "./lib/clientAuth";
 
@@ -49,13 +52,17 @@ export const finish = internalMutation({
       selectionMode: "single", presentation: "choice", options: [{ id: "done", label: "Done" }],
       scheduledFor: null,
     }, timer.questionId);
+    await queueWebhook(ctx, timer, "done");
   },
 });
 
-async function cancelRunning(ctx: MutationCtx, timer: Doc<"timers">) {
+type CancelSource = "app" | "cli";
+
+async function cancelRunning(ctx: MutationCtx, timer: Doc<"timers">, canceledBy?: CancelSource) {
   if (timer.status !== "running") return view(timer);
   await ctx.db.patch(timer._id, { status: "canceled" });
   await ctx.scheduler.runAfter(0, internal.push.sendTimer, { id: timer._id });
+  await queueWebhook(ctx, timer, "canceled", canceledBy);
   return view({ ...timer, status: "canceled" });
 }
 
@@ -80,7 +87,7 @@ export const cancelByBot = internalMutation({
   args: { botId: v.id("bots"), id: v.string() },
   handler: async (ctx, { botId, id }) => {
     const timer = await find(ctx, id);
-    return timer?.botId === botId ? cancelRunning(ctx, timer) : null;
+    return timer?.botId === botId ? cancelRunning(ctx, timer, "cli") : null;
   },
 });
 
@@ -100,7 +107,7 @@ export const cancel = mutation({
     const client = await requireClient(ctx, clientId);
     const timer = await find(ctx, id);
     if (!timer || timer.owner !== client.userId) throw new Error("timer not found");
-    return cancelRunning(ctx, timer);
+    return cancelRunning(ctx, timer, "app");
   },
 });
 
@@ -116,5 +123,58 @@ export const pushState = internalQuery({
       (client) => client.pushToken ? [client.pushToken] : [],
     ))];
     return { timer: view(timer), publicBotId: bot.id, tokens };
+  },
+});
+
+async function queueWebhook(
+  ctx: MutationCtx,
+  timer: Doc<"timers">,
+  status: "done" | "canceled",
+  canceledBy?: CancelSource,
+) {
+  const bot = await ctx.db.get(timer.botId);
+  if (!mayDeliver(timer, bot)) return;
+  const event = status === "done" ? "timer_finished" : "timer_canceled";
+  const { _id: timerId, label, message, startedAt, endsAt } = timer;
+  const body = JSON.stringify({
+    event, timerId, label, message: message ?? null, startedAt, endsAt, status, canceledBy,
+  });
+  await ctx.scheduler.runAfter(0, internal.timers.deliverWebhook, { timerId, event, body, attempt: 1 });
+}
+
+function mayDeliver(timer: Doc<"timers">, bot: Doc<"bots"> | null): bot is Doc<"bots"> {
+  return bot !== null && bot.userId === timer.owner && bot.pairingState === "paired"
+    && bot.removedAt === undefined && deliveryRoute(bot) === "webhook";
+}
+
+export const webhookDestination = internalQuery({
+  args: { timerId: v.id("timers") },
+  handler: async (ctx, { timerId }) => {
+    const timer = await ctx.db.get(timerId);
+    if (!timer) return null;
+    const bot = await ctx.db.get(timer.botId);
+    return mayDeliver(timer, bot) ? { url: bot.webhookUrl, header: bot.webhookHeader } : null;
+  },
+});
+
+export const deliverWebhook = internalAction({
+  args: {
+    timerId: v.id("timers"),
+    event: v.union(v.literal("timer_finished"), v.literal("timer_canceled")),
+    body: v.string(),
+    attempt: v.number(),
+  },
+  handler: async (ctx, args): Promise<null> => {
+    const destination = await ctx.runQuery(internal.timers.webhookDestination, { timerId: args.timerId });
+    if (!destination) return null;
+    const result = await postWebhook(destination.url, destination.header, args.body);
+    if (result.ok) {
+      console.info(`${args.event} ${args.timerId} webhook delivered on attempt ${args.attempt}`);
+      return null;
+    }
+    const delay = result.retry ? deliveryBackoffMs(args.attempt) : null;
+    if (delay === null) throw new Error(`${args.event} ${args.timerId} webhook delivery failed: ${result.error}`);
+    await ctx.scheduler.runAfter(delay, internal.timers.deliverWebhook, { ...args, attempt: args.attempt + 1 });
+    return null;
   },
 });

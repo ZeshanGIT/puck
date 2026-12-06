@@ -322,3 +322,32 @@ delivery: delivered (1 attempt)      # webhook delivery; an `error:` line follow
 ```
 
 Without an answer it prints `no answer yet`, `snoozed, no answer yet` or `cancelled` under the first line. `--json` prints the validated alert and answer as JSON. `puck list` now also lists snoozed alerts.
+
+### Bot-started timers
+
+Start a timer with an account-paired bot, using the same key and `--bot` option as `puck send`.
+
+```sh
+puck timer start 20m --label "Shower timer" --message "Twenty minutes are up."
+puck timer list
+puck timer cancel TIMER_ID
+```
+
+Start prints the timer ID immediately. Durations such as `90s`, `20m`, and `1h30m` work. Use the bot's existing webhook to react when the timer ends or is canceled. A finished timer also sends an urgent page to the phone. Canceling clears the countdown without sending a page.
+
+The webhook receives JSON like this:
+
+```json
+{
+  "event": "timer_canceled",
+  "timerId": "TIMER_ID",
+  "label": "Shower timer",
+  "message": "Twenty minutes are up.",
+  "startedAt": 1796562000000,
+  "endsAt": 1796563200000,
+  "status": "canceled",
+  "canceledBy": "app"
+}
+```
+
+Completion uses `event: "timer_finished"` and `status: "done"`. Timestamps are Unix epoch milliseconds, and `message` is `null` if omitted. `canceledBy` is `"app"` or `"cli"` when known and is otherwise omitted. Return 2xx after accepting the event. Puck uses the existing Authorization header and makes up to four attempts. Deduplicate retries by `timerId` and `event`. Bots without webhooks receive no callback. The CLI's `--wait` and `puck timer wait` remain available for manual use.
